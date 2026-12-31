@@ -1,0 +1,24 @@
+[package]
+name = "rusty-grid-engine"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+calamine = { version = "0.41", features = ["dates"] }
+csv = "1"
+csv-core = "0.1"
+encoding_rs = "0.8"
+encoding_rs_io = "0.1"
+parquet = { version = "60", default-features = false, features = ["snap", "brotli", "flate2-zlib-rs", "lz4"] }
+rusqlite = { version = "0.30", features = ["winsqlite3", "functions", "hooks"] }
+ruzstd = "0.9"
+same-file = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+cfb = "0.17"
