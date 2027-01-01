@@ -48,7 +48,7 @@ impl Engine {
                 let mut workspace = self
                     .workspace
                     .lock()
-                    .map_err(|_| anyhow::anyhow!("Reopen the preview after a reader failure"))?;
+                    .map_err(|_| anyhow::anyhow!("Reopen Grid after a reader failure"))?;
                 return match op {
                     "columns" => workspace.columns(request),
                     "sample" => workspace.run(request, &Control::default()),
@@ -73,7 +73,7 @@ impl Engine {
                         .context("Worker unavailable")?
                         .join()
                         .map_err(|_| {
-                            anyhow::anyhow!("Grid stopped reading this file. Reopen the preview.")
+                            anyhow::anyhow!("Grid stopped reading this file. Reopen Grid.")
                         })??;
                     return Ok(json!({"busy":false, "result":result}));
                 }
@@ -98,9 +98,9 @@ impl Engine {
                 let input = request.clone();
                 self.worker = Some(thread::Builder::new().name("Grid data".into()).spawn(
                     move || {
-                        let mut model = workspace.lock().map_err(|_| {
-                            anyhow::anyhow!("Reopen the preview after a reader failure")
-                        })?;
+                        let mut model = workspace
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Reopen Grid after a reader failure"))?;
                         model.run(&input, &control)
                     },
                 )?);
