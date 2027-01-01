@@ -3,6 +3,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
@@ -18,6 +19,7 @@ public sealed partial class MainWindow
         private const int Height = 34;
         private readonly MainWindow owner;
         private readonly int[] fields;
+        private readonly bool[] numeric;
         private readonly ulong[] sources;
         private readonly Dictionary<int, string[]> values = [];
         private readonly long offset;
@@ -38,6 +40,8 @@ public sealed partial class MainWindow
             this.owner = owner;
             width = owner.columnWidth;
             fields = owner.visibleFields;
+            var profiles = owner.tableInfo.GetProperty("fields");
+            numeric = fields.Select(i => profiles[i].GetProperty("kind").ToString() == "Number").ToArray();
             offset = page.GetProperty("offset").GetInt64();
             revision = owner.Revision;
             var rows = page.GetProperty("rows");
@@ -72,7 +76,10 @@ public sealed partial class MainWindow
             Grid.SetRow(numbers, 1);
             Grid.SetColumn(scroll, 1);
             Grid.SetRow(scroll, 1);
-            Layout.Children.Add(new TextBlock { Text = "Source #", VerticalAlignment = VerticalAlignment.Center });
+            var corner = RustyUi.Inset(RustyUi.Cell("Source #", true, true));
+            corner.Padding = new Thickness(4, 0, 8, 0);
+            ToolTipService.SetToolTip(corner, "Original data row in the imported table");
+            Layout.Children.Add(corner);
             Layout.Children.Add(headers);
             Layout.Children.Add(numbers);
             Layout.Children.Add(scroll);
@@ -108,11 +115,13 @@ public sealed partial class MainWindow
 
         private Button NewCell()
         {
+            var text = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
+            Typography.SetNumeralAlignment(text, FontNumeralAlignment.Tabular);
             var button = new Button
             {
                 Style = StyleFor("SubtleButtonStyle"), Height = Height - 1, Padding = new Thickness(7, 1, 7, 1),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false }
+                Content = text
             };
             button.Click += async (_, _) =>
             {
@@ -215,11 +224,13 @@ public sealed partial class MainWindow
                 {
                     string title = (owner.applied.sort == field ? (owner.applied.descending ? "↓ " : "↑ ") : "") + owner.names[field];
                     heading = owner.ActionButton(title, () => owner.SortBy(field));
-                    heading.Content = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis };
+                    heading.Content = RustyUi.Cell(title, numeric[column]);
+                    heading.Padding = new Thickness(7, 2, 7, 2);
+                    heading.Height = 34;
                     heading.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                     heading.ContextFlyout = owner.FieldMenu(field);
                     AutomationProperties.SetName(heading, $"{title}. Sort or open field menu.");
-                    ToolTipService.SetToolTip(heading, title);
+                    ToolTipService.SetToolTip(heading, $"{title} · {owner.tableInfo.GetProperty("fields")[field].GetProperty("kind")}\nSelect to sort. Right-click for options.");
                     headers.Children.Add(heading);
                     headings[column] = heading;
                 }
@@ -232,7 +243,8 @@ public sealed partial class MainWindow
                     {
                         if (!labels.TryGetValue(row, out var label))
                         {
-                            labels[row] = label = Caption(sources[row].ToString());
+                            labels[row] = label = RustyUi.Cell(sources[row].ToString(), true, true);
+                            label.Width = 76;
                             numbers.Children.Add(label);
                         }
                         Canvas.SetTop(label, row * Height + 7 - y);
@@ -249,7 +261,9 @@ public sealed partial class MainWindow
                     if (added || updateValues)
                     {
                         string text = data?[row] ?? "…";
-                        ((TextBlock)cell.Content).Text = text;
+                        var value = (TextBlock)cell.Content;
+                        value.Text = text;
+                        value.TextAlignment = numeric[column] ? TextAlignment.Right : TextAlignment.Left;
                         AutomationProperties.SetName(cell, $"Source row {sources[row]}, {owner.names[field]}: {text}");
                         ToolTipService.SetToolTip(cell, text);
                     }

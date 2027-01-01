@@ -15,7 +15,7 @@ public sealed partial class MainWindow
     private readonly StackPanel queryPage = new() { Spacing = 12 };
     private readonly StackPanel analysisPage = new() { Spacing = 12 };
     private readonly StackPanel fieldsPage = new() { Spacing = 12 };
-    private readonly List<(StackPanel panel, ProgressBar progress, TextBlock message)> indicators = [];
+    private readonly List<(Grid panel, ProgressBar progress, TextBlock message)> indicators = [];
     private readonly List<ContentControl> workAreas = [];
     private JsonElement sourceInfo, tableInfo, current;
     private string[] names = [];
@@ -37,26 +37,14 @@ public sealed partial class MainWindow
         return panel;
     }
 
-    private static StackPanel Bar(params UIElement[] elements)
+    private static TextBlock Hint(string text)
     {
-        var panel = Stack(elements);
-        panel.Orientation = Orientation.Horizontal;
-        return panel;
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
     }
 
-    private static Grid Columns(params FrameworkElement[] controls)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        foreach (var control in controls)
-        {
-            Grid.SetColumn(control, grid.ColumnDefinitions.Count);
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.Children.Add(control);
-        }
-        return grid;
-    }
-
-    private static TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
     private static ComboBox Choice(string header, string[] options, int index = 0) => new()
     {
         Header = header, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = options,
@@ -95,11 +83,13 @@ public sealed partial class MainWindow
         };
         tablePage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         tablePage.RowDefinitions.Add(new RowDefinition());
+        tablePage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         void Page(string title, string glyph, Panel body, UIElement actions)
         {
-            var message = Caption("");
-            var progress = new ProgressBar { Width = 130, VerticalAlignment = VerticalAlignment.Center };
-            var indicator = Bar(progress, ActionButton("Cancel", CancelOperation), message);
+            var message = Hint("");
+            var progress = new ProgressBar { VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetLabeledBy(progress, message);
+            var indicator = Row(new Grid(), Stack(message, progress), ActionButton("Cancel", CancelOperation));
             indicator.Visibility = Visibility.Collapsed;
             indicators.Add((indicator, progress, message));
             var area = new ContentControl
@@ -117,7 +107,9 @@ public sealed partial class MainWindow
             AddPage(title, glyph, layout, commands: actions);
         }
         Page("Open", "\uE8B7", openPage, ActionButton("Choose file", Inspect, true));
-        Page("Table", "\uE80A", tablePage, Bar(Jump("Filter & sort", 2), Jump("Analyze", 3), ActionButton("Close table", CloseTable)));
+        var fields = Jump("Fields & export", 4);
+        ToolTipService.SetToolTip(fields, "Show fields and export CSV (Ctrl+E)");
+        Page("Table", "\uE80A", tablePage, RustyUi.Toolbar(Jump("Filter & sort", 2), Jump("Analyze", 3), fields, ActionButton("Close table", CloseTable)));
         Page("Filter & sort", "\uE71C", queryPage, Jump("Table", 1));
         Page("Analyze", "\uE9D2", analysisPage, Jump("Table", 1));
         Page("Fields & export", "\uE8B5", fieldsPage, Jump("Table", 1));
@@ -188,16 +180,20 @@ public sealed partial class MainWindow
         pendingOptions = null;
         sourceInfo = tableInfo = current = default;
         openPage.Children.Clear();
-        openPage.Children.Add(Card(Stack(Heading("Explore a local table"),
-            Hint("Drop one CSV, TSV, Excel, OpenDocument or Parquet file or press Ctrl+O. Review settings and choose a worksheet before loading."))));
-        openPage.Children.Add(Columns(Card(Stack(Heading("Work across the full file"),
-            Hint("Find rows, combine conditions, group measures and save exactly the fields you need."))),
-            Card(Stack(Heading("Leave the source alone"),
-            Hint("Grid builds a separate local index. Closing the table removes it. Allow room for the expanded data.")))));
+        openPage.Children.Add(RustyUi.Empty("\uE8B7", "Drop a local table here",
+            "Choose a file with Ctrl+O, then check its import settings. The source is never changed."));
+        Grid Format(string type, string extensions, string note) => RustyUi.Cells(
+            (RustyUi.Cell(type), 1), (Hint(extensions), 1.6), (Hint(note), 2.5));
+        openPage.Children.Add(RustyUi.Inset(Stack(
+            Format("Text", "CSV, TSV", "Check separators, quotes and encoding against the sample."),
+            Format("Workbook", "XLSX, XLS, XLSB, XLSM, ODS", "Choose a worksheet and skip any title rows."),
+            Format("Parquet", "PARQUET", "Inspect the fields in a flat, unencrypted file."))));
+        openPage.Children.Add(Hint("Allow disk space for the expanded table. Closing it removes the local index."));
         foreach (var page in new Panel[] { tablePage, queryPage, analysisPage, fieldsPage })
         {
             page.Children.Clear();
-            page.Children.Add(Card(Stack(Heading("No table open"), Hint("Inspect a file and import it to begin."), Jump("Open", 0))));
+            page.Children.Add(Stack(RustyUi.Empty("\uE80A", "No table open",
+                "Drop a file or open one with Ctrl+O, then review the settings and import the table."), Jump("Open", 0)));
         }
     }
 
@@ -261,14 +257,18 @@ public sealed partial class MainWindow
         sourceInfo = await Run(new { op = "inspect", paths });
         string kind = sourceInfo.GetProperty("kind").ToString();
         var token = sourceInfo.GetProperty("token").GetUInt64();
-        var controls = Stack(Heading(sourceInfo.GetProperty("name").ToString()),
-            Caption($"{sourceInfo.GetProperty("bytes").GetUInt64():N0} bytes  ·  {path}"));
+        var fileName = Heading(sourceInfo.GetProperty("name").ToString());
+        ToolTipService.SetToolTip(fileName, path);
+        var location = Hint(path);
+        location.IsTextSelectionEnabled = true;
+        var controls = Stack(Row(new Grid(), fileName, RustyUi.Badge($"{sourceInfo.GetProperty("bytes").GetUInt64():N0} bytes")), location);
         var separator = Choice("Separator", ["Comma", "Tab", "Semicolon", "Pipe"],
             kind == "text" ? sourceInfo.GetProperty("separator").GetInt32() : 0);
         var quote = Choice("Quote handling", ["Double", "Single", "Off"]);
         var encoding = Choice("Encoding", ["UTF-8 / BOM", "Windows-1252"]);
         var sheet = Choice("Worksheet", kind == "book" ? sourceInfo.GetProperty("sheets").EnumerateArray().Select(s => s.ToString()).ToArray() : []);
-        var header = new CheckBox { Content = "First record contains field names", IsChecked = true, VerticalAlignment = VerticalAlignment.Bottom };
+        var header = new CheckBox { Content = new TextBlock { Text = "First record contains field names", TextWrapping = TextWrapping.Wrap },
+            IsChecked = true, VerticalAlignment = VerticalAlignment.Bottom };
         var skip = new NumberBox { Header = "Skip first records", Minimum = 0, Maximum = uint.MaxValue, Value = 0 };
         var samplePanel = Stack();
         object Settings() => new { separator.SelectedIndex, quote = quote.SelectedIndex, encoding = encoding.SelectedIndex,
@@ -283,22 +283,38 @@ public sealed partial class MainWindow
         }
         void Sample(JsonElement data)
         {
+            var records = data.GetProperty("sample").EnumerateArray().ToArray();
+            int columns = records.Length == 0 ? 0 : records.Max(record => record.GetArrayLength());
             var sample = Stack();
-            foreach (var record in data.GetProperty("sample").EnumerateArray())
+            sample.Spacing = 2;
+            foreach (var record in records)
             {
-                var row = Bar();
-                foreach (var value in record.EnumerateArray())
+                bool heading = sample.Children.Count == 0 && header.IsChecked == true;
+                var cells = new (FrameworkElement, double)[columns];
+                for (int i = 0; i < columns; i++)
                 {
-                    var cell = Caption(value.ToString());
-                    cell.Width = 135;
-                    ToolTipService.SetToolTip(cell, value.ToString());
-                    row.Children.Add(cell);
+                    var text = i < record.GetArrayLength() ? record[i].ToString() : "";
+                    var cell = RustyUi.Cell(text);
+                    if (heading) cell.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                    cells[i] = (cell, 1);
                 }
-                sample.Children.Add(row);
+                var row = RustyUi.Cells(cells);
+                row.Width = columns * 148;
+                row.Padding = new Thickness(8, 5, 8, 5);
+                var strip = heading ? RustyUi.Inset(row) : new Border { Child = row };
+                strip.Padding = new Thickness(0);
+                sample.Children.Add(strip);
             }
             samplePanel.Children.Clear();
-            samplePanel.Children.Add(Heading("Sample  ·  up to 5 records and 12 fields from the first 64 KiB"));
-            samplePanel.Children.Add(sample.Children.Count == 0 ? Hint("No rows remain in this sample.") : Sheet(sample, 190));
+            samplePanel.Children.Add(Heading("Record sample"));
+            samplePanel.Children.Add(Hint("Up to five records and twelve fields from the first 64 KiB."));
+            if (columns == 0) samplePanel.Children.Add(Hint("No rows remain in this sample. Check how many records are skipped."));
+            else
+            {
+                var view = Sheet(sample, 220);
+                AutomationProperties.SetName(view, "Sample records using the current import settings");
+                samplePanel.Children.Add(view);
+            }
         }
         int sampleGeneration = 0;
         async Task RefreshSample(bool delay)
@@ -312,16 +328,26 @@ public sealed partial class MainWindow
         }
         if (kind == "text")
         {
-            controls.Children.Add(Columns(separator, quote, encoding));
+            controls.Children.Add(RustyUi.Tiles(new[] { separator, quote, encoding }, 158, 3));
             Sample(sourceInfo);
             foreach (var option in new[] { separator, quote, encoding })
                 option.SelectionChanged += async (_, _) => await GuardAsync(() => RefreshSample(true));
             skip.ValueChanged += async (_, _) => await GuardAsync(() => RefreshSample(true));
+            header.Click += async (_, _) => await GuardAsync(() => RefreshSample(false));
         }
         else if (kind == "book") controls.Children.Add(sheet);
-        else controls.Children.Add(Hint($"{sourceInfo.GetProperty("rows")} records  ·  {string.Join(", ", sourceInfo.GetProperty("fields").EnumerateArray().Select(f => f.ToString()))}"));
-        if (kind != "parquet") controls.Children.Add(Columns(skip, header));
-        var actions = Bar(ActionButton("Import table", async () =>
+        else
+        {
+            var fields = sourceInfo.GetProperty("fields");
+            samplePanel.Children.Add(Heading($"Parquet schema  ·  {fields.GetArrayLength()} fields"));
+            samplePanel.Children.Add(Hint($"{sourceInfo.GetProperty("rows")} records. Field names come from the schema."));
+            var list = new ListView { SelectionMode = ListViewSelectionMode.None, MaxHeight = 330,
+                ItemsSource = fields.EnumerateArray().Select((f, i) => $"{i + 1}.  {f}").ToArray() };
+            AutomationProperties.SetName(list, "Fields from the Parquet schema");
+            samplePanel.Children.Add(list);
+        }
+        if (kind != "parquet") controls.Children.Add(RustyUi.Pair(skip, header, 440, .7));
+        var actions = RustyUi.Toolbar(ActionButton("Import table", async () =>
         {
             if (LoadedTable && !await ConfirmAsync("Replace the current table?", "The private index and filters will be replaced only after a successful import.", "Import")) return;
             var opened = await Run(new { op = "import", token, options = Options() });
@@ -342,8 +368,13 @@ public sealed partial class MainWindow
         if (LoadedTable) actions.Children.Add(Jump("Current table", 1));
         controls.Children.Add(actions);
         openPage.Children.Clear();
-        openPage.Children.Add(Card(controls));
-        if (kind == "text") openPage.Children.Add(Card(samplePanel));
+        if (kind == "parquet") openPage.Children.Add(RustyUi.Pair(Card(controls), Card(samplePanel), 740));
+        else
+        {
+            openPage.Children.Add(Card(controls));
+            if (kind == "text") openPage.Children.Add(Card(samplePanel));
+        }
+        openPage.Children.Add(Hint("Import builds a local index. The source stays unchanged and an existing table remains available if import fails."));
         GoTo(0);
     }
 
@@ -388,7 +419,10 @@ public sealed partial class MainWindow
         int limit = current.GetProperty("limit").GetInt32();
         long end = offset + current.GetProperty("rows").GetArrayLength();
         string sheet = tableInfo.GetProperty("sheet").ToString();
-        var controls = Stack(Heading($"{tableInfo.GetProperty("name")}  {sheet}   •   {total:N0} of {tableInfo.GetProperty("total").GetInt64():N0} rows"));
+        var title = Heading(tableInfo.GetProperty("name").ToString() + (sheet.Length == 0 ? "" : $"  ·  {sheet}"));
+        ToolTipService.SetToolTip(title, title.Text);
+        var counts = RustyUi.Badge($"{total:N0} of {tableInfo.GetProperty("total").GetInt64():N0} rows  ·  {visibleFields.Length} fields");
+        var controls = Stack(Row(new Grid(), title, counts));
         tablePage.Children.Add(controls);
         var search = tableSearch = new TextBox { PlaceholderText = "Find across all fields  ·  Ctrl+F", MaxLength = 2048, Text = filterSearch?.Text ?? applied.search };
         AutomationProperties.SetName(search, "Search all fields including hidden fields");
@@ -398,32 +432,45 @@ public sealed partial class MainWindow
         };
         Task Find() => Apply((readQuery?.Invoke() ?? applied) with { search = search.Text });
         OnEnter(search, Find);
-        controls.Children.Add(Row(new Grid(), search, Bar(ActionButton("Apply", Find, true),
-            ActionButton("Clear search", () => { search.Text = ""; return Find(); }), Jump("Fields  ·  Ctrl+E", 4))));
-        tableNotice = Caption("Unapplied edits. Apply or review Filter & sort before analyzing or exporting.");
+        var clear = IconButton("\uE711", "Clear search and apply");
+        clear.Click += async (_, _) =>
+        {
+            if (busy || choosing) return;
+            search.Text = "";
+            await GuardAsync(Find);
+        };
+        var find = Row(new Grid(), search, RustyUi.Toolbar(ActionButton("Apply", Find, true), clear));
+        tableNotice = Hint("Unapplied edits. Apply or review Filter & sort before analyzing or exporting.");
+        if (visibleFields.Length == 0 || total == 0) controls.Children.Add(find);
         controls.Children.Add(tableNotice);
         QueryState();
         if (visibleFields.Length == 0)
         {
-            controls.Children.Add(Card(Stack(Hint("All fields are hidden."), ActionButton("Show all fields", () =>
+            controls.Children.Add(RustyUi.Empty("\uE8B5", "All fields are hidden", "Show all fields or choose individual ones in Fields & export."));
+            controls.Children.Add(ActionButton("Show all fields", () =>
             {
                 setVisibleFields?.Invoke(Enumerable.Range(0, names.Length).ToArray());
                 return Task.CompletedTask;
-            }))));
+            }));
             return;
         }
         if (total == 0)
         {
             if (tableInfo.GetProperty("total").GetInt64() == 0)
-                controls.Children.Add(Card(Hint("This table has field names but no data rows. Review the field-name and skip settings on Open.")));
-            else controls.Children.Add(Card(Stack(Hint("No rows match. Adjust the search or filters."),
-                ActionButton("Clear search, filters and sort", () => Apply(new("", [], null, false, false, false))))));
+                controls.Children.Add(RustyUi.Empty("\uE80A", "No data rows", "Only field names were imported. Review the field-name and skip settings on Open."));
+            else
+            {
+                controls.Children.Add(RustyUi.Empty("\uE721", "No matching rows", "Adjust the search or review the conditions in Filter & sort."));
+                controls.Children.Add(ActionButton("Clear search, filters and sort", () => Apply(new("", [], null, false, false, false))));
+            }
             return;
         }
         var jump = position = new TextBox { PlaceholderText = "Row #", Width = 98, MaxLength = 26 };
         AutomationProperties.SetName(jump, "Jump to result row (Ctrl+G)");
-        var previous = ActionButton("Previous", () => PageAt(Math.Max(0, offset - limit)));
-        var next = ActionButton("Next", () => PageAt(end));
+        var previous = IconButton("\uE76B", "Previous page (Ctrl+Page Up)");
+        var next = IconButton("\uE76C", "Next page (Ctrl+Page Down)");
+        previous.Click += async (_, _) => await GuardAsync(() => PageAt(Math.Max(0, offset - limit)));
+        next.Click += async (_, _) => await GuardAsync(() => PageAt(end));
         previous.IsEnabled = offset > 0;
         next.IsEnabled = end < total;
         Task Go()
@@ -446,18 +493,25 @@ public sealed partial class MainWindow
         var last = ActionButton("Last", () => PageAt((total - 1) / limit * limit));
         first.IsEnabled = offset > 0;
         last.IsEnabled = end < total;
-        controls.Children.Add(Row(Bar(first, previous, next, last), new Grid(), Bar(jump, ActionButton("Go", Go))));
-        var fieldJump = new ComboBox { Width = 174, ItemsSource = visibleFields.Select(i => names[i]).ToArray(), PlaceholderText = "Go to field" };
+        var fieldJump = new ComboBox { Width = 155, ItemsSource = visibleFields.Select(i => names[i]).ToArray(), PlaceholderText = "Go to field" };
         AutomationProperties.SetName(fieldJump, "Go to a visible field");
         fieldJump.SelectionChanged += (_, _) =>
         {
             if (fieldJump.SelectedIndex >= 0) viewport?.MoveToField(fieldJump.SelectedIndex);
         };
-        controls.Children.Add(Row(fieldJump, width, pixels));
-        controls.Children.Add(Caption($"Results {offset + 1:N0}–{end:N0}   ·   {visibleFields.Length} fields   ·   Click header to sort or right-click for options. Ctrl+PgUp / PgDn pages."));
+        pixels.VerticalAlignment = VerticalAlignment.Center;
+        controls.Children.Insert(1, RustyUi.Pair(find, Row(fieldJump, width, pixels), 680, 1.1));
+        var pager = RustyUi.Toolbar(first, previous, next, last, jump, ActionButton("Go", Go));
+        var range = Hint($"Results {offset + 1:N0}–{end:N0}   ·   Select a heading to sort, or right-click for field options.");
+        range.VerticalAlignment = VerticalAlignment.Center;
+        var footer = RustyUi.Pair(range, pager, 660, .75);
+        Grid.SetRow(footer, 2);
         viewport = new TableViewport(this, current, row, focus);
-        Grid.SetRow(viewport.Layout, 1);
-        tablePage.Children.Add(viewport.Layout);
+        var table = Card(viewport.Layout);
+        table.Padding = new Thickness(6);
+        Grid.SetRow(table, 1);
+        tablePage.Children.Add(table);
+        tablePage.Children.Add(footer);
     }
 
     private async Task InspectCell(ulong row, int field, bool copy = false)
@@ -468,8 +522,8 @@ public sealed partial class MainWindow
         if (length < value.Length && char.IsHighSurrogate(value[length - 1])) length--;
         var preview = new TextBox { Header = names[field], AcceptsReturn = true, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
             PlaceholderText = "Blank cell", Text = length < value.Length ? value[..length] + "…" : value, Height = 220 };
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = $"Source row {row}",
-            Content = Stack(preview, Caption($"{value.Length:N0} characters. Copy uses the entire value.")),
+        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.RequestedTheme, Title = $"Source row {row}",
+            Content = Stack(preview, Hint($"{value.Length:N0} characters. Copy uses the entire value.")),
             PrimaryButtonText = "Copy value", CloseButtonText = "Close" };
         if (!copy && !hostDialog && !hostClosing)
         {
